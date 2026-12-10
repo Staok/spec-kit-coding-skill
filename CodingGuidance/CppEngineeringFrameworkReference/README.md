@@ -1,10 +1,12 @@
-# 模板依赖
+# Template dependencies
 
-`ThreadPoolEnh` 和 `ToolBox/Log.h` 是未开源的内部组件。接入模板时可以换成项目已有的线程池和日志库。
+[简体中文](README_zh-cn.md)
 
-线程池可选用 [progschj/ThreadPool](https://github.com/progschj/ThreadPool)。用 `ThreadPool(1)` 创建单工作线程池，用 `enqueue()` 提交任务。`setName()` 可省略。若保留模板的启停接口，可用一层薄封装独占底层池。`isStopped()` 查询停用状态，`shutdown()` 停止接收任务，再由管理线程在锁外销毁底层池。底层池的析构函数会等待已提交的任务执行完并回收线程。
+`ThreadPoolEnh` and `ToolBox/Log.h` are private components. You can use your project's thread pool and logging library in their place.
 
-日志可以直接用标准库。将下面的内容保存为 `ToolBox/Log.h`，即可覆盖模板用到的四个宏。
+One option is [progschj/ThreadPool](https://github.com/progschj/ThreadPool). Use `ThreadPool(1)` to create a pool with one worker and `enqueue()` to submit tasks. You can omit `setName()`. To keep the template's lifecycle interface, give a small wrapper sole ownership of the pool. Have `isStopped()` return true once the wrapper stops accepting work. On `shutdown()`, stop accepting tasks, then destroy the pool on the owning thread after releasing the lock. The pool's destructor drains queued work and joins the workers.
+
+For a standard-library logger, save the following as `ToolBox/Log.h`. It implements all four logging macros used by the templates.
 
 ```cpp
 #pragma once
