@@ -1,6 +1,6 @@
 # OpenClaw 的 Spec Kit 工程技能
 
-这个技能既支持从产品想法开始新建项目，也支持在已有项目中实现特性、修复回归。主会话负责对齐目标、选择 Spec Kit 阶段、维护项目文档和验收交付。[English](README.md) · [ClawHub](https://clawhub.ai/staok/spec-kit-coding)
+这个技能既支持从产品想法开始新建项目，也支持在已有项目中实现特性、修复回归。主会话负责对齐目标、选择 Spec Kit 阶段、维护项目文档和验收交付。[English](README.md) · [ClawHub](https://clawhub.ai/staok/skills/spec-kit-coding)
 
 ## 安装
 
@@ -24,7 +24,7 @@ bash "$skill_dir/setup.sh" --install
 bash "$skill_dir/setup.sh" --check-only
 ```
 
-脚本优先使用现有 `specify`。缺少时用已有的 `uv` 或 `pipx` 从 PyPI 安装 `specify-cli`，需要 Python 3.11 或更高版本，并将工具的可执行目录加入 PATH。脚本在临时项目中生成 Claude 格式的阶段技能，校验后放进 `setup.sh` 同级的 `external-skills/`。OpenClaw 在目标项目中读取这些指令。在已配置的 OpenClaw 工作区运行 `openclaw skills info spec-kit-coding` 可确认宿主已发现该技能。安装后重新加载技能或开启新会话。[Specify 安装文档](https://github.github.io/spec-kit/installation.html) · [Claude 技能目录](https://github.github.io/spec-kit/integrations/claude.html) · [OpenClaw 技能加载规则](https://docs.openclaw.ai/tools/skills)
+脚本优先使用现有 `specify`。缺少时用已有的 `uv` 或 `pipx` 从 PyPI 安装 `specify-cli`，需要 Python 3.11 或更高版本，并将工具的可执行目录加入 PATH。脚本还会在临时项目中通过 generic 集成生成阶段技能，将共享缓存放进 `setup.sh` 同级的 `external-skills/`。较旧的兼容 CLI 可沿用 Claude 格式生成器，已有缓存也可继续使用。在已配置的 OpenClaw 工作区运行 `openclaw skills info spec-kit-coding` 可确认宿主已发现该技能。安装后重新加载技能或开启新会话。[Specify 安装文档](https://github.github.io/spec-kit/installation.html) · [通用集成](https://github.github.io/spec-kit/integrations/generic.html) · [OpenClaw 技能加载规则](https://docs.openclaw.ai/tools/skills)
 
 | 调用方式 | 用途 |
 | --- | --- |
@@ -37,6 +37,16 @@ bash "$skill_dir/setup.sh" --check-only
 刷新时先准备并校验新缓存，再替换原目录。下载失败可以继续使用原缓存，用户放在缓存中的其他条目会随目录保留。若进程被强制终止并留下 `.setup.lock/`，先确认安装进程已退出。如果 `external-skills/` 缺失而 `.setup.lock/previous/` 存在，先将后者恢复为 `external-skills/`，再清理旧锁。单独装好的 CLI 可以在缓存失败后继续使用。
 
 ## 在项目里使用
+
+Specify CLI 1.5.0 可通过 generic 生成 OpenClaw 能发现的技能。专用适配器的进展见 [Spec Kit PR #1861](https://github.com/github/spec-kit/pull/1861)。在新项目的父目录运行以下命令。
+
+```bash
+specify init my-project --integration generic --integration-options="--commands-dir skills --skills" --script sh
+cd my-project
+specify integration status
+```
+
+将 OpenClaw 的工作区设为这个项目，即可在会话中调用 `/speckit-specify` 等阶段技能。Spec Kit 将每个阶段写入 `skills/speckit-<阶段>/SKILL.md`。generic 提供技能文件，由 OpenClaw 在会话中执行。从 Specify CLI 直接调度 OpenClaw 工作流需要专用适配器。已有项目可保留当前集成。仅安装了 `none` 的项目也可继续使用共享缓存。如果决定改用项目内的阶段技能，在项目目录确认 `specify integration status` 后，运行 `specify integration switch generic --integration-options="--commands-dir skills --skills"`。[Spec Kit 通用集成](https://github.github.io/spec-kit/integrations/generic.html) · [OpenClaw 工作区技能](https://docs.openclaw.ai/tools/skills)
 
 给出项目路径、用户可见的结果、必须保留的行为和验收方式。例如，“用 spec-kit-coding 修改 CSV 导入器。缺少 ID 的行要报错，已有合法文件继续正常导入。用现有导入测试验证两种情况。”
 

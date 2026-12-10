@@ -1,6 +1,6 @@
 # Spec Kit Coding for OpenClaw
 
-Use this skill to start a project from a product idea, deliver a feature or fix a regression in an existing project. The main session chooses the relevant Spec Kit phases, maintains the project documents and verifies the result. [简体中文](README_zh-cn.md) · [ClawHub](https://clawhub.ai/staok/spec-kit-coding)
+Use this skill to start a project from a product idea, deliver a feature or fix a regression in an existing project. The main session chooses the relevant Spec Kit phases, maintains the project documents and verifies the result. [简体中文](README_zh-cn.md) · [ClawHub](https://clawhub.ai/staok/skills/spec-kit-coding)
 
 ## Install from a checkout
 
@@ -24,7 +24,7 @@ bash "$skill_dir/setup.sh" --install
 bash "$skill_dir/setup.sh" --check-only
 ```
 
-Setup uses the installed Specify CLI, or installs `specify-cli` from PyPI with an existing `uv` or `pipx`. Python 3.11 or newer is required by Spec Kit. The installer's executable directory must be on PATH. Setup generates the Claude-format phase skills in a disposable project and places them under `external-skills/` beside `setup.sh`. OpenClaw reads these instructions in the target project. In a configured OpenClaw workspace, run `openclaw skills info spec-kit-coding` to verify discovery. Reload the skill or start a new session after installation. [Specify installation](https://github.github.io/spec-kit/installation.html) · [Generated Claude skills](https://github.github.io/spec-kit/integrations/claude.html) · [OpenClaw skill discovery](https://docs.openclaw.ai/tools/skills)
+Setup uses the installed Specify CLI, or installs `specify-cli` from PyPI with an existing `uv` or `pipx`. Python 3.11 or newer is required by Spec Kit. The installer's executable directory must be on PATH. Setup also prepares a shared phase cache under `external-skills/` beside `setup.sh`. It uses the generic skills generator in a disposable project and retains the Claude-format generator for older compatible CLIs. Existing caches remain usable. In a configured OpenClaw workspace, run `openclaw skills info spec-kit-coding` to verify discovery. Reload the skill or start a new session after installation. [Specify installation](https://github.github.io/spec-kit/installation.html) · [Generic integration](https://github.github.io/spec-kit/integrations/generic.html) · [OpenClaw skill discovery](https://docs.openclaw.ai/tools/skills)
 
 | Command or option | Effect |
 | --- | --- |
@@ -37,6 +37,16 @@ Setup uses the installed Specify CLI, or installs `specify-cli` from PyPI with a
 Only the selected dependencies determine readiness. A refresh prepares and validates the replacement before publishing it. Existing unrelated cache entries are retained. A failed download reports an error and leaves the previous cache available. If a process was killed and left `.setup.lock/`, first check that setup has exited. If `external-skills/` is missing and `.setup.lock/previous/` exists, restore that directory as `external-skills/` before cleaning the stale lock. A separately installed CLI can remain after a cache failure.
 
 ## Run a project
+
+Specify CLI 1.5.0 supports the generic skills layout used below. The dedicated OpenClaw adapter is tracked separately in [Spec Kit PR #1861](https://github.com/github/spec-kit/pull/1861). Run this from the parent directory.
+
+```bash
+specify init my-project --integration generic --integration-options="--commands-dir skills --skills" --script sh
+cd my-project
+specify integration status
+```
+
+Set OpenClaw's workspace to this project and invoke a generated phase in chat, for example `/speckit-specify`. Spec Kit places each phase in `skills/speckit-<phase>/SKILL.md`. The generic adapter provides the skill files. Running OpenClaw workflow steps from the Specify CLI would require a dedicated adapter. Existing projects can keep their current integration or neutral scaffolding and shared cache. To adopt project-local skills in a project whose only integration is `none`, review `specify integration status`, then run `specify integration switch generic --integration-options="--commands-dir skills --skills"` from that project. [Generic integration](https://github.github.io/spec-kit/integrations/generic.html) · [OpenClaw workspace skills](https://docs.openclaw.ai/tools/skills)
 
 Give the main session the project path, desired behavior, constraints and an observable acceptance check. For example, “Use spec-kit-coding in the CSV importer. Reject a row with a missing ID, keep accepting valid files, and verify both using the existing importer tests.” The skill can also initialize a new project once its target and tool permissions are agreed.
 

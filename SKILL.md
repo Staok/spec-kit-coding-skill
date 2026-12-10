@@ -18,7 +18,15 @@ Own the result from the first requirement to the last acceptance check. Work in 
 
 Resolve bundled paths relative to this SKILL.md. Run `bash setup.sh --check-only` from the skill directory when checking the installation. A nonzero result names the missing files. Explain the downloads and destinations before using `--install`. Extras and AgentShield have separate opt-ins. Installation and packaging details are in [README.md](README.md).
 
-Inspect the target project independently. Reuse its existing `.specify/`, agent integration, specifications, glossary and Git policy. For a new project, select the agreed path and review `specify init --help` for the installed release. On versions supporting the neutral integration, `specify init <new-project> --integration none --script sh` provides shared scaffolding for OpenClaw. The phase instructions live under this skill's `external-skills/`. Use the project's supported integration when it already has one. In a populated directory, preview initialization in a temporary project and merge the required scaffold after reviewing collisions. Preserve local agent configuration and user edits. Confirm Git policy once if it is undecided. When Git is disabled, pass `--no-git` if the installed CLI offers it, or verify in the preview that initialization leaves the directory without a repository.
+Inspect the target project independently. Reuse its existing `.specify/`, agent integration, specifications, glossary and Git policy. For a new OpenClaw workspace, confirm the target directory and check the installed release's `specify init --help`. Specify CLI 1.5.0 can generate workspace skills directly.
+
+```bash
+specify init my-project --integration generic --integration-options="--commands-dir skills --skills" --script sh
+```
+
+Use the new directory as the OpenClaw workspace. Verify `skills/speckit-specify/SKILL.md` and run `specify integration status` in the project. The generic adapter generates local skills for use in the agent session. Preserve the active integration of an existing project. Neutral projects and compatible older CLIs can continue with the shared phase cache. When a project using only `none` explicitly adopts project-local skills, review its status and run `specify integration switch generic --integration-options="--commands-dir skills --skills"` in the project.
+
+In a populated directory, preview initialization in a temporary project and merge the required scaffold after reviewing collisions. Preserve local agent configuration and user edits. Confirm Git policy once if it is undecided. When Git is disabled, pass `--no-git` if the installed CLI offers it, or verify in the preview that initialization leaves the directory without a repository.
 
 Use the project's standards first. The bundled [engineering guide](CodingGuidance/TopLevelCodingGuidance.md), [C++ style guide](CodingGuidance/CppCodingStyle.md), [lifecycle examples](CodingGuidance/CppEngineeringFrameworkReference/) and [design patterns](CodingGuidance/DesignPattern/) are available by topic. Link selected references in the constitution. Read only the ones needed for the change. Use this package's guidance as reference material when working on a consumer project.
 
@@ -35,7 +43,7 @@ Use the project's standards first. The bundled [engineering guide](CodingGuidanc
 | `PROGRESS.md` | Per active feature, the last verified result, current work, next action, blockers and test command. Refresh at batch boundaries and before interruption. Prune superseded detail so another engineer can resume. |
 | `specs/<feature>/` | The feature contract in `spec.md`, implementation decisions in `plan.md` and ordered, verifiable work in `tasks.md`. Reuse the project's glossary and ADRs for domain terms and lasting decisions. |
 
-Invoke installed phases through `external-skills/speckit-<phase>/SKILL.md` in the target project. Adopt the constitution once and revisit it when a governing constraint changes. Specify one coherent feature at a time. Split unrelated outcomes and record their dependencies.
+Run phases in the target project. For a generic OpenClaw workspace, use the managed `skills/speckit-<phase>/SKILL.md` entries. Honor a different registered output directory or existing integration. Use this package's `external-skills/speckit-<phase>/SKILL.md` for projects that rely on the shared cache. If a project-managed phase is missing, check its integration status before substituting a different version. Adopt the constitution once and revisit it when a governing constraint changes. Specify one coherent feature at a time. Split unrelated outcomes and record their dependencies.
 
 | Task | Entry point and route |
 | --- | --- |
