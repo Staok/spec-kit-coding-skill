@@ -1,281 +1,319 @@
+/** @file CppModuleInitCaseExample.cpp
+ *  @brief Resource-binding lifecycle from RoverCtrl/mavsdk_bind/MAVSDKBind.h and MAVSDKBind.cpp.
+ *  @note Supply the backend operations and resource types when adapting this excerpt.
+ */
 #include <atomic>
-#include <cassert>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
-#include <iostream>
+#include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
-#include <thread>
-
-// p.s `ThreadPoolEnh` is a thread pool implementation, similar to https://github.com/progschj/ThreadPool.
-// `DEBUG_LOGx` is a function for logging.
-#include "ToolBox/ThreadPool/ThreadPoolEnh.h"
+#include <string>
+#include <utility>
 #include "ToolBox/Log.h"
 
 /**
- * @brief Module initialization example with proper handling of init/deinit and other APIs and thread safety.
+ * @brief State published by init() and deInit().
  */
-enum class ModuleState : int {
-    Uninitialized,    ///< Not initialized (initial state)
-    Initializing,     ///< Initializing (prevents concurrent re-entry)
-    Initialized,      ///< Initialized and ready to work
-    Deinitializing    ///< Deinitializing (prevents concurrent re-entry)
+enum class InitModuleState : int {
+    Uninited,   ///< not connected (initial state)
+    Initing,    ///< init() in progress (prevents concurrent re-entry)
+    Inited,     ///< connected to the target system and usable
+    DeIniting   ///< deInit() in progress (prevents concurrent re-entry)
 };
 
-class TestClass
-  : public std::enable_shared_from_this<TestClass> {
+/**
+ * @brief Singleton binding whose discovery callback may outlive init().
+ */
+class InitModule
+  : public std::enable_shared_from_this<InitModule>
+{
 public:
-    TestClass()
-    {
-        DEBUG_LOGI("Started to construct");
-        DEBUG_LOGI("Finished constructing");
-    };
 
-    ~TestClass()
-    {
-        DEBUG_LOGI("Started to destruct");
-        deinit();
-        DEBUG_LOGI("Finished destructing");
-    };
+    InitModule();
+    ~InitModule();
 
     // Deleted copy/move constructors and assignment operators
-    // Used for singleton pattern
-    // Optional if needed, can be deleted if not using singleton pattern
-    TestClass(const TestClass&) = delete;
-    TestClass& operator=(const TestClass&) = delete;
-    TestClass(TestClass&&) = delete;
-    TestClass& operator=(TestClass&&) = delete;
+    InitModule(const InitModule&) = delete;
+    InitModule& operator=(const InitModule&) = delete;
+    InitModule(InitModule&&) = delete;
+    InitModule& operator=(InitModule&&) = delete;
 
-    // Singleton pattern for TestClass
-    // Because this class used "shared_from_this()", it must be managed by a shared_ptr
-    // Optional if needed
-    static std::shared_ptr<TestClass> getInstPtr() {
-        static std::shared_ptr<TestClass> instance = std::make_shared<TestClass>();
-        return instance;
-    }
+    /**
+     * @brief Get the singleton instance
+     * @return std::shared_ptr<InitModule> Shared pointer to the singleton instance
+     */
+    static std::shared_ptr<InitModule> getInstPtr();
 
-    int32_t setThreadPoolInst(std::shared_ptr<ThreadPoolEnh> threadPool)
-    {
-        if (!threadPool) {
-            DEBUG_LOGE("ThreadPoolEnh instance is required");
-            return -1;
-        }
+    /** @brief Open the resource and wait for discovery.
+     *  @param resourceName Backend-specific resource identifier.
+     *  @return Zero on success, one if the lifecycle is busy or already initialized, negative on failure.
+     */
+    int32_t init(std::string resourceName);
 
-        std::lock_guard<std::recursive_mutex> lock(mMutex);
-        mExThreadPool = threadPool;
-        return 0;
-    }
+    /**
+     * @brief Check if InitModule is initialized
+     * @return bool True if initialized, false otherwise
+     */
+    bool getIsInited();
 
-    int32_t init()
-    {
-        DEBUG_LOGI("initialization started");
+    /**
+     * @brief De-initialize InitModule
+     */
+    void deInit();
 
-        ModuleState expected = ModuleState::Uninitialized;
-        if (!mInitState.compare_exchange_strong(expected, ModuleState::Initializing)) {
-            if (expected == ModuleState::Initialized) {
-                DEBUG_LOGW("already initialized, skipping init");
-                return 0;
-            }
-            DEBUG_LOGW("init in progress or deinitializing, skipping init");
-            return -1;
-        }
-
-        {
-            std::lock_guard<std::recursive_mutex> lock(mMutex);
-
-            assert(mExThreadPool);
-
-            // reset class vals to default
-            {
-                mData = 0;
-            }
-
-            // perform actual initialization
-            {
-                int32_t ret = -1;
-
-                // inside these component init fun,
-                // can start some working therad or add timers, but make sure to clean them up in deinit funs
-
-                if ((ret = initA()) != 0) {
-                    DEBUG_LOGE("initA failed with code %d", ret);
-
-                    // if initA fails, set state back to Uninitialized to allow future init attempts
-                    mInitState.store(ModuleState::Uninitialized);
-                    return ret;
-                }
-                if ((ret = initB()) != 0) {
-                    DEBUG_LOGE("initB failed with code %d", ret);
-                    deinitA(); // cleanup initA if initB fails
-
-                    mInitState.store(ModuleState::Uninitialized);
-                    return ret;
-                }
-            }
-        }
-
-        mInitState.store(ModuleState::Initialized);
-
-        DEBUG_LOGI("initialization finished");
-
-        return 0;
-    }
-
-    bool getIsInited() const
-    {
-        return (mInitState.load() == ModuleState::Initialized);
-    }
-
-    int32_t deinit()
-    {
-        DEBUG_LOGI("deinitialization started");
-
-        ModuleState expected = ModuleState::Initialized;
-        if (!mInitState.compare_exchange_strong(expected, ModuleState::Deinitializing)) {
-            if (expected == ModuleState::Uninitialized) {
-                DEBUG_LOGW("already deinitialized, skipping deinit");
-                return 0;
-            }
-            DEBUG_LOGW("deinit in progress or initializing, skipping deinit");
-            return -1;
-        }
-
-        {
-            std::lock_guard<std::recursive_mutex> lock(mMutex);
-
-            deinitB();
-            deinitA();
-
-            mExThreadPool = nullptr;
-        }
-
-        mInitState.store(ModuleState::Uninitialized);
-
-        DEBUG_LOGI("deinitialization finished");
-
-        return 0;
-    }
-
-    void process()
-    {
-        // DEBUG_LOGI("process started"); for debug, can omit
-
-        if (!getIsInited()) {
-            DEBUG_LOGW("not initialized, skipping process");
-            return;
-        }
-
-        std::shared_ptr<ThreadPoolEnh> imExThreadPool;
-        {
-            std::lock_guard<std::recursive_mutex> lock(mMutex);
-
-            // get a copy of the shared_ptr under lock to ensure it's valid during the process function execution
-            imExThreadPool = mExThreadPool;
-        }
-        if (!imExThreadPool) {
-            DEBUG_LOGI("ThreadPool is not initialized, exiting process");
-            return;
-        }
-
-        // do work...
-
-        std::weak_ptr<TestClass> selfWeakPtr = shared_from_this();
-
-        // Using THREAD_POOL_FUNC_DETACH to run a task in the thread pool without blocking the current thread
-        // The lambda captures a weak pointer to the TestClass instance to prevent accessing it after it has been deinitialized or destructed.
-        THREAD_POOL_FUNC_DETACH((*imExThreadPool),
-            [selfWeakPtr]() {
-
-            // DEBUG_LOGI("Into thread function"); for debug, can omit
-
-            auto self = selfWeakPtr.lock();
-            if (!self || !self->getIsInited()) {
-                DEBUG_LOGI("TestClass instance is not valid or not initialized, exiting thread function");
-                return;
-            }
-
-            // the "self" is shared_ptr so its alive all alone here
-
-            self->setData(84);
-
-            // Simulate some work...
-            std::this_thread::sleep_for(std::chrono::seconds(5));
-
-            // After the work is done, check again if the instance is still valid and initialized before accessing its members
-            if (!self->getIsInited()) {
-                DEBUG_LOGI("TestClass instance is not valid or not initialized after work, exiting thread function");
-                return;
-            }
-
-            self->setData(42);
-        });
-
-        // DEBUG_LOGI("process finished"); for debug, can omit
-    }
-
-    void setData(int32_t data)
-    {
-        if (!getIsInited()) {
-            DEBUG_LOGW("not initialized, skipping setData");
-            return;
-        }
-
-        DEBUG_LOGI("Setting data to %d", data);
-
-        std::lock_guard<std::recursive_mutex> lock(mMutex);
-        mData = data;
-    }
-
-    int32_t getData()
-    {
-        std::lock_guard<std::recursive_mutex> lock(mMutex);
-        return mData;
-    }
+    struct Data;
+    using DataCallback = std::function<void(const Data&)>;
+    /** @brief Install the input callback for the initialized module.
+     *  @return Zero on success, -ENODEV before initialization or -EIO for an empty callback.
+     */
+    int32_t setInputCallback(DataCallback fun);
 
 private:
-    std::atomic<ModuleState> mInitState{ModuleState::Uninitialized};
+    struct Backend;
+    struct Target;
+    struct Component;
+
+    /// Dependent resources are destroyed first, before the backend they use.
+    struct SharedPtrsHolder {
+        std::shared_ptr<Backend> backend;
+        std::shared_ptr<Target> target;
+        std::shared_ptr<Component> component;
+    };
+    SharedPtrsHolder mPtrs;
+    // Move every backend shared_ptr into "out", leaving mPtrs empty. Call with
+    // mMutex held; the caller destroys "out" after releasing it, because
+    // ~Backend() joins workers that may be in our callbacks waiting on mMutex.
+    void detachAllSharedPtrs(SharedPtrsHolder& out);
+
+    // Single source of truth for the lifecycle; getIsInited() reads it.
+    std::atomic<InitModuleState> mState{InitModuleState::Uninited};
     std::recursive_mutex mMutex;
+    DataCallback mInputCallback, mOutputCallback;
+    std::mutex mResetCbMutex;
+    std::function<void()> mResetCallback;
 
-    std::shared_ptr<ThreadPoolEnh> mExThreadPool{nullptr};
-
-    int32_t mData{0};
-
-    // Simulated init/deinit functions for different components
-    // Only internal use, in mutex lock scope, no need to check mIsInited
-    // Every init and deinit fun inside shall log start and finish of its execution
-    int32_t initA() { return 0; }
-    int32_t initB() { return 0; }
-
-    void deinitA() {  }
-    void deinitB() {  }
+    // Project-specific resource and subscription steps.
+    void createCoreResources();
+    void subscribeDiscovery(std::function<void(std::shared_ptr<Target>)> callback);
+    int openResource(const std::string& resourceName);
+    void createDependentResources();
+    void subscribeEvents();
+    void unsubscribeEvents();
 };
 
-int main(int argc, char* argv[])
+InitModule::InitModule()
 {
-    (void)argc;
-    (void)argv;
+};
 
-    auto threadPool = std::make_shared<ThreadPoolEnh>(1);
+InitModule::~InitModule()
+{
+    deInit();
+}
 
-    {
-        // Shared pointer approach for TestClass
-        // auto testObj = std::make_shared<TestClass>();
-        // testObj->setThreadPoolInst(threadPool);
-        // testObj->init();
-        // testObj->process();
+std::shared_ptr<InitModule> InitModule::getInstPtr() {
+    // Never destroyed: the singletons call into each other while shutting
+    // down, and static destruction order would let one touch a destroyed peer.
+    // Shutdown is driven from outside; process exit reclaims this.
+    static std::shared_ptr<InitModule>* instance = new std::shared_ptr<InitModule>(std::make_shared<InitModule>());
+    return *instance;
+}
 
-        // Using singleton pattern for TestClass
-        TestClass::getInstPtr()->setThreadPoolInst(threadPool);
-        TestClass::getInstPtr()->init();
-        TestClass::getInstPtr()->process();
+int32_t InitModule::init(std::string resourceName)
+{
+    DEBUG_LOGI_SYS("Module init...");
 
-        std::this_thread::sleep_for(std::chrono::seconds(2));
+    // One CAS covers both re-entrancy cases: a concurrent init(), and an
+    // init() while already inited or deiniting.
+    InitModuleState expected = InitModuleState::Uninited;
+    if (!mState.compare_exchange_strong(expected, InitModuleState::Initing)) {
+        if (expected == InitModuleState::Inited) {
+            DEBUG_LOGE_SYS("already inited");
+        } else {
+            DEBUG_LOGE_SYS("init/deinit already in progress");
+        }
+        return 1;
     }
 
-    DEBUG_LOGI("Waiting for user any input to exit...");
-    std::cin.get();
+    // Reset project-specific session data only after claiming initialization.
+    // every early return below must fall back to Uninited; only the success
+    // path at the very bottom sets ok and publishes Inited
+    struct StateGuard {
+        std::atomic<InitModuleState>& mStateRef;
+        bool mIsOk{false};
+        ~StateGuard() {
+            mStateRef.store(mIsOk ? InitModuleState::Inited : InitModuleState::Uninited);
+        }
+    } stateGuard{mState};
 
-    DEBUG_LOGI(" --- main() end");
+    std::unique_lock<std::recursive_mutex> lk(mMutex);
 
+    int32_t result = 0;
+
+    // Open the backend and wait for its first matching resource.
+    {
+        createCoreResources();
+
+        mPtrs.target = nullptr;
+
+        // shared_ptr captured by value: the subscription below outlives
+        // init()'s stack frame (e.g. a backend reconnect fires it again later),
+        // so a stack-local promise captured by reference would dangle
+        auto discovered = std::make_shared<std::promise<void>>();
+        std::future<void> ready = discovered->get_future();
+
+        std::weak_ptr<InitModule> selfWeakPtr = shared_from_this();
+
+        subscribeDiscovery([selfWeakPtr, discovered](std::shared_ptr<Target> target) {
+            auto self = selfWeakPtr.lock();
+            if (!self || !target) {
+                return;
+            }
+            // The project backend selects the matching target before invoking this callback.
+            bool isFirstTarget = false;
+            {
+                std::lock_guard<std::recursive_mutex> lk(self->mMutex);
+                if (   self->mPtrs.backend
+                    && self->mState.load() == InitModuleState::Initing
+                    && !self->mPtrs.target) {
+                    self->mPtrs.target = target;
+                    isFirstTarget = true;
+                }
+            }
+            if (isFirstTarget) {
+                DEBUG_LOGI("First matching target discovered");
+                // can fire again after init() returned; set_value() throws
+                // std::future_error if the promise is already satisfied
+                try {
+                    discovered->set_value();
+                } catch (const std::future_error&) {}
+            }
+        });
+
+        if (openResource(resourceName) != 0) {
+            result = -1;
+            goto Exit;
+        }
+
+        // unlock while waiting: the discovery callback needs mMutex to store
+        // the discovered system, holding it here would time out the wait
+        lk.unlock();
+        auto future_wait_result = ready.wait_for(std::chrono::seconds(10));
+        lk.lock();
+        switch (future_wait_result) {
+            case std::future_status::ready:
+                DEBUG_LOGI_SYS("Resource discovered!");
+                break;
+            case std::future_status::timeout:
+                DEBUG_LOGE_SYS("Timeout on waiting for resource discovered!");
+                result = -ETIMEDOUT;
+                goto Exit;
+            case std::future_status::deferred:
+                DEBUG_LOGE_SYS("Future deferred?!");
+                result = -ENODEV;
+                goto Exit;
+        }
+    }
+
+    if(!mPtrs.target) {
+        DEBUG_LOGE_SYS("No resource found: %s", resourceName.c_str());
+        result = -ENODEV;
+        goto Exit;
+    }
+
+    createDependentResources();
+
+    subscribeEvents(); // still under mMutex, dependent resources exist now
+
+    stateGuard.mIsOk = true;
+
+    DEBUG_LOGI_SYS("Module init finished...\n");
+    return 0;
+
+    // On failure detach under the lock, destroy after unlocking: ~Backend()
+    // joins worker threads that may be inside our callbacks waiting on mMutex.
+    // Same pattern as deInit().
+Exit:
+    lk.unlock();
+    {
+        SharedPtrsHolder dying;
+        {
+            std::lock_guard<std::recursive_mutex> exitLk(mMutex);
+            detachAllSharedPtrs(dying);
+        }
+        // "dying" destroyed here, outside mMutex
+    }
+    return result;
+}
+
+bool InitModule::getIsInited()
+{
+    return (mState.load() == InitModuleState::Inited);
+}
+
+void InitModule::deInit()
+{
+    InitModuleState expected = InitModuleState::Inited;
+    if (!mState.compare_exchange_strong(expected, InitModuleState::DeIniting)) {
+        // not inited, or another thread is already tearing down
+        return;
+    }
+
+    DEBUG_LOGI_SYS("Module deInit...");
+
+    // Detach under mMutex, destroy after unlocking: ~Backend() joins worker
+    // threads that may be inside our callbacks waiting on mMutex.
+    // Drop event subscriptions first and WITHOUT the lock:
+    // Unsubscribing waits for an in-flight callback, which takes it.
+    unsubscribeEvents();
+
+    SharedPtrsHolder dying;
+    DataCallback dyingInput, dyingOutput;
+    std::function<void()> dyingReset;
+    {
+        std::lock_guard<std::recursive_mutex> lk(mMutex);
+        detachAllSharedPtrs(dying);
+        // Per-session callbacks may hold a strong
+        // reference to a worker pool, which the singleton would
+        // otherwise keep alive after its owner cleared it.
+        dyingInput = std::exchange(mInputCallback, nullptr);
+        dyingOutput = std::exchange(mOutputCallback, nullptr);
+    }
+    {
+        std::lock_guard<std::mutex> lk(mResetCbMutex);
+        dyingReset = std::exchange(mResetCallback, nullptr);
+    }
+    // The locals release their handles on function exit, outside mMutex.
+
+    mState.store(InitModuleState::Uninited);
+
+    DEBUG_LOGI_SYS("Module deInit finished...");
+}
+
+void InitModule::detachAllSharedPtrs(SharedPtrsHolder& out)
+{
+    // Call with mMutex held; the caller destroys "out" after releasing it.
+    // Destruction runs the holder's declaration order in reverse, components
+    // first: they unregister from the core. See the header.
+    out = std::move(mPtrs);
+    mPtrs = SharedPtrsHolder{};
+}
+
+int32_t InitModule::setInputCallback(DataCallback fun)
+{
+    if (!getIsInited()) {
+        DEBUG_LOGE_SYS("not inited");
+        return -ENODEV;
+    }
+
+    std::lock_guard<std::recursive_mutex> lk(mMutex);
+
+    if(!fun) {
+        DEBUG_LOGE("null fun");
+        return -EIO;
+    }
+    mInputCallback = fun;
     return 0;
 }
