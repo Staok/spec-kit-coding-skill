@@ -1,5 +1,5 @@
 /** @file Module.cpp
- *  @brief Generic form of the GateWay startup, failure unwind and shutdown sequence.
+ *  @brief Module startup, rollback on failure and shutdown.
  *  @note Supply the project-specific input, periodic work and event operations when adapting it.
  */
 #include "Module.h"

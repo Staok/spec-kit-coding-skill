@@ -1,5 +1,5 @@
 /** @file AppContext.h
- *  @brief Application lifecycle from AppContext.h with generic module dependencies.
+ *  @brief Application lifecycle and configuration interface.
  */
 #pragma once
 

@@ -1,5 +1,5 @@
 /** @file AppContext.cpp
- *  @brief Blocking application loop, stop protocol and signal handlers from AppContext.cpp.
+ *  @brief Application startup, blocking run loop, signal handling and ordered shutdown.
  *  @note Supply ModuleA/B/C and ToolBox when adapting the startup and teardown steps.
  */
 #include "AppContext.h"
@@ -513,7 +513,7 @@ static void signalHandlerLogEntry(int signo)
 #endif
 }
 
-/** @brief Request a graceful stop or take the original fatal-signal exit path.
+/** @brief Request a graceful stop or handle a fatal signal.
  *  @note On Linux the handler masks the signal being handled. The re-raise
  *        remains pending when _exit(128 + signo) runs, so the parent sees an exit code.
  */

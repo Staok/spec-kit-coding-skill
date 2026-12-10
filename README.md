@@ -70,14 +70,14 @@ The consumer project's `PRD.md` describes the user experience, `README.md` expla
 | `external-skills/` | Generated cache. The manifest lists installed skills. Downloaded skill directories include their source. |
 | [TODO.txt](TODO.txt) | Decisions and remaining acceptance work for this package. |
 
-The four [C++ reference files](CodingGuidance/CppEngineeringFrameworkReference/) extract the lifecycle code from the ROS 2 modules below. Business types, parameters and steps have generic names.
+The skill includes two [C++ engineering templates](CodingGuidance/CppEngineeringFrameworkReference/).
 
-| Reference | Source | What to reuse |
-| --- | --- | --- |
-| `AppContext.h` and `AppContext.cpp` | `src/AppContext.{h,cpp}` | Blocking run loop, stop during startup, shutdown watchdog, signals and ordered teardown. Substitute the application's modules for `ModuleA/B/C`. |
-| [Module.h](CodingGuidance/CppEngineeringFrameworkReference/Module.h) and [Module.cpp](CodingGuidance/CppEngineeringFrameworkReference/Module.cpp) | Common lifecycle of `GateWay`, `SysCtrl` and `RoverCtrl`, extracted from `src/GateWay/GateWay.{h,cpp}` | `run()` initializes resources, starts background work and returns. Startup failure and `stop()` unwind in reverse order. The owner drains the supplied pools. |
+| Template | Use |
+| --- | --- |
+| [AppContext.h](CodingGuidance/CppEngineeringFrameworkReference/AppContext.h) and [AppContext.cpp](CodingGuidance/CppEngineeringFrameworkReference/AppContext.cpp) | Manage the blocking run loop, stop requests during startup, signal handling, the shutdown watchdog and ordered teardown. Replace `ModuleA/B/C` with your application's modules. |
+| [Module.h](CodingGuidance/CppEngineeringFrameworkReference/Module.h) and [Module.cpp](CodingGuidance/CppEngineeringFrameworkReference/Module.cpp) | Initialize resources and start background work in `run()`. Unwind in reverse order on startup failure or `stop()`. The owner drains the worker pools. |
 
-To adopt a reference, provide the project's business hooks and logging or pool dependencies. The examples retain the original return codes, lock scopes and teardown order. In particular, callbacks supplied to `AppContext::setLoopCallback()` must return normally for `run()` to reach teardown.
+Supply the project's business functions, logger and worker pools. A callback passed to `AppContext::setLoopCallback()` must return normally for `run()` to reach teardown.
 
 For setup changes, run `bash -n setup.sh`, check an empty disposable copy, install and recheck there, then exercise a failed refresh with a previous cache present. For the optional scanner, run `"$skill_dir/external-skills/agentshield-cli/node_modules/.bin/agentshield" scan --path <project-agent-config-dir>` against an explicitly selected local directory. [AgentShield CLI](https://github.com/affaan-m/agentshield)
 

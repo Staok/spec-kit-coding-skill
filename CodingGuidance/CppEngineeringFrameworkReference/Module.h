@@ -1,5 +1,5 @@
 /** @file Module.h
- *  @brief Business module lifecycle shared by GateWay, SysCtrl and RoverCtrl.
+ *  @brief Business module lifecycle and worker pool interface.
  */
 #pragma once
 

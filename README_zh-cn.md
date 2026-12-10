@@ -70,14 +70,14 @@ specify integration status
 | `external-skills/` | 安装生成的缓存。清单列出已有技能，下载的技能保留来源信息。 |
 | [TODO.txt](TODO.txt) | 本技能的维护取舍和待验事项。 |
 
-[四个 C++ 参考文件](CodingGuidance/CppEngineeringFrameworkReference/) 从下列 ROS 2 模块逐段提取生命周期代码，业务类型、参数和步骤使用通用名称。
+本技能自带两套 [C++ 工程模板](CodingGuidance/CppEngineeringFrameworkReference/)，分别管理应用和业务模块的生命周期。
 
-| 参考文件 | 实现来源 | 可复用部分 |
-| --- | --- | --- |
-| `AppContext.h`、`AppContext.cpp` | `src/AppContext.{h,cpp}` | 阻塞主循环、启动期间请求停止、看门狗、信号处理和有序停机。接入时把 `ModuleA/B/C` 换成实际模块。 |
-| [Module.h](CodingGuidance/CppEngineeringFrameworkReference/Module.h)、[Module.cpp](CodingGuidance/CppEngineeringFrameworkReference/Module.cpp) | `GateWay`、`SysCtrl`、`RoverCtrl` 共用的启停骨架，取自 `src/GateWay/GateWay.{h,cpp}` | `run()` 初始化资源、启动后台工作后返回。启动失败或调用 `stop()` 时按逆序清理，由调用方等待已提交的工作结束。 |
+| 模板 | 用途 |
+| --- | --- |
+| [AppContext.h](CodingGuidance/CppEngineeringFrameworkReference/AppContext.h)、[AppContext.cpp](CodingGuidance/CppEngineeringFrameworkReference/AppContext.cpp) | 管理阻塞主循环、启动期间的停止请求、信号处理、退出看门狗和有序停机。接入时将 `ModuleA/B/C` 换成项目中的实际模块。 |
+| [Module.h](CodingGuidance/CppEngineeringFrameworkReference/Module.h)、[Module.cpp](CodingGuidance/CppEngineeringFrameworkReference/Module.cpp) | `run()` 初始化资源、启动后台任务后返回。启动失败或调用 `stop()` 时按逆序清理，由调用方等待线程池中的工作结束。 |
 
-接入项目时补齐业务函数、日志和线程池依赖。模板沿用原实现的返回码、锁范围和清理顺序。其中 `AppContext::setLoopCallback()` 接受的回调需要正常返回，`run()` 才能走到清理代码。
+接入时补齐项目的业务函数、日志和线程池依赖。传给 `AppContext::setLoopCallback()` 的回调需要正常返回，`run()` 才能执行清理。
 
 修改安装脚本后，在临时副本依次验证 Bash 语法、缺项检查、安装、重复执行和失败刷新是否保留旧缓存。需要审查代理配置时，针对授权的本地目录运行 `"$skill_dir/external-skills/agentshield-cli/node_modules/.bin/agentshield" scan --path <项目代理配置目录>`。[AgentShield 命令说明](https://github.com/affaan-m/agentshield)
 
