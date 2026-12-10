@@ -1,100 +1,75 @@
-[中文文档](https://github.com/Staok/spec-kit-coding-skill/blob/main/README_zh-cn.md)
+# Spec Kit Coding for OpenClaw
 
-------
+Use this skill to start a project from a product idea, deliver a feature or fix a regression in an existing project. The main session chooses the relevant Spec Kit phases, maintains the project documents and verifies the result. [简体中文](README_zh-cn.md) · [ClawHub](https://clawhub.ai/staok/spec-kit-coding)
 
-Skill on ClawHub: [Spec-kit Coding — ClawHub](https://clawhub.ai/staok/spec-kit-coding).
+## Install from a checkout
 
-------
-
-# Spec-Kit Coding - OpenClaw Skill Orchestrator
-
-> **Orchestrator for [github/spec-kit](https://github.com/github/spec-kit) SDD workflow inside OpenClaw.**
-
-This skill acts as the conductor for 8 speckit sub-skills (speckit-constitution, speckit-specify, speckit-implement, etc.). It checks prerequisites, installs the toolchain, initializes projects, routes features to the correct sub-skill, manages context isolation, and enforces documentation and git discipline.
-
-**Key principle**: don't tell the user to manage context — the skill handles it automatically via sub-agent spawning.
-
----
-
-## How It Works
-
-```
-User: "Add a new feature with spec-kit-coding"
-                │
-                ▼
-┌──────────────────────────────────────────────────────┐
-│              spec-kit-coding (Orchestrator)           │
-│  • Checks prerequisites / installs skills (one-time)  │
-│  • Initializes project (.specify/ + docs)             │
-│  • Routes to correct sub-skill (specify vs clarify)   │
-│  • Manages context (spawns sub-agents for implement)  │
-│  • Enforces documentation-first + git discipline      │
-└───────┬───────────────────────────┬──────────────────┘
-        │                           │
-        ▼                           ▼
-  New Feature                  Modify Existing
-  ──────────────────           ──────────────────
-  speckit-specify               speckit-clarify
-  speckit-clarify  ──(optional)─┘
-  speckit-checklist(optional)   (then same path)
-  speckit-plan
-  speckit-tasks
-  speckit-analyze  (optional)
-  speckit-implement ── spawns isolated sub-agents
-```
-
-### Two Workflow Paths
-
-| Path | Steps | When |
-|------|-------|------|
-| **Production** (8-step) | constitution → specify → clarify → checklist → plan → tasks → analyze → implement | Complex, ambiguous, high-risk features |
-| **Lean** (6-step) | constitution → specify → clarify → plan → tasks → implement | Simple, well-understood features |
-
-Each feature tracks its own phase independently in `DEVLOG.md`.
-
----
-
-## Usage
-
-### Install
+The commands below use Bash on Linux, macOS or WSL. Start at the root of this checkout. Set `skill_dir` to your OpenClaw workspace's skills directory as shown, or adjust the path for your installation. On a fresh install, the guard prevents an accidental overlay on an existing copy.
 
 ```bash
-cp -r spec-kit-coding/ ~/.openclaw/workspace/skills/
+skill_dir="$HOME/.openclaw/workspace/skills/spec-kit-coding"
+(
+  set -e
+  mkdir -p "$(dirname "$skill_dir")"
+  mkdir "$skill_dir"
+  cp -R SKILL.md setup.sh README.md README_zh-cn.md TODO.txt LICENSE CodingGuidance "$skill_dir/"
+)
+bash "$skill_dir/setup.sh" --check-only
 ```
 
-Restart OpenClaw or reload skills. First use will guide you through installing the `specify` CLI.
+A fresh copy normally reports missing dependencies. The check reads the bundle and looks for `specify` on PATH. It works offline and leaves the filesystem untouched. Review the sources and destinations below before allowing an installation.
 
-### Use
-
-```
-"Start a new project at ~/my-project with spec-kit-coding"
-```
-
-The orchestrator checks prerequisites, installs sub-skills (one-time), initializes the project, creates `README.md` + `DEVLOG.md`.
-
-```
-"Add a user login feature"
+```bash
+bash "$skill_dir/setup.sh" --install
+bash "$skill_dir/setup.sh" --check-only
 ```
 
-Routes to `speckit-specify` → generates `spec.md`. Review → continue through the pipeline.
+Setup uses the installed Specify CLI, or installs `specify-cli` from PyPI with an existing `uv` or `pipx`. Python 3.11 or newer is required by Spec Kit. The installer's executable directory must be on PATH. Setup generates the Claude-format phase skills in a disposable project and places them under `external-skills/` beside `setup.sh`. OpenClaw reads these instructions in the target project. In a configured OpenClaw workspace, run `openclaw skills info spec-kit-coding` to verify discovery. Reload the skill or start a new session after installation. [Specify installation](https://github.github.io/spec-kit/installation.html) · [Generated Claude skills](https://github.github.io/spec-kit/integrations/claude.html) · [OpenClaw skill discovery](https://docs.openclaw.ai/tools/skills)
 
-```
-"Modify the user login to add 2FA"
-```
+| Command or option | Effect |
+| --- | --- |
+| No arguments or `--check-only` | Check the core selection. Exit 0 means ready, 1 means missing or failed, 2 means invalid arguments. |
+| `--install` | Prepare missing core dependencies. A ready installation returns immediately. |
+| `--force` | Regenerate the selected skill cache with the current CLI. Use the CLI's own installer for a version upgrade. |
+| `--with-extras` | Add this option to install, refresh or check the ECC language/testing guides, Superpowers review/debugging, Matt Pocock engineering guides and UI/UX resources. Downloads public GitHub repositories and requires Git. |
+| `--with-agentshield` | Add this option to install or check the local scanner. Requires Node.js and npm. Downloads `ecc-agentshield` from the npm registry into `external-skills/agentshield-cli/`. |
 
-Routes based on change type: parameter tweak → edit spec.md; ambiguity → `speckit-clarify`; substantive → re-run `speckit-specify`. See SKILL.md §4 for triage.
+Only the selected dependencies determine readiness. A refresh prepares and validates the replacement before publishing it. Existing unrelated cache entries are retained. A failed download reports an error and leaves the previous cache available. If a process was killed and left `.setup.lock/`, first check that setup has exited. If `external-skills/` is missing and `.setup.lock/previous/` exists, restore that directory as `external-skills/` before cleaning the stale lock. A separately installed CLI can remain after a cache failure.
 
----
+## Run a project
 
-## Related
+Give the main session the project path, desired behavior, constraints and an observable acceptance check. For example, “Use spec-kit-coding in the CSV importer. Reject a row with a missing ID, keep accepting valid files, and verify both using the existing importer tests.” The skill can also initialize a new project once its target and tool permissions are agreed.
 
-- **[github/spec-kit](https://github.com/github/spec-kit)** — Official Spec-Kit toolchain
-- **[Spec-Kit Quickstart](https://github.github.io/spec-kit/quickstart.html)** — Workflow docs
-- **[OpenClaw](https://docs.openclaw.ai)** — How skills work
+| Request | How the skill handles it |
+| --- | --- |
+| New project | Agree on users, scope and acceptance, initialize the target directory, and write the PRD, maintainer README and progress notes. Then plan and deliver the first feature. |
+| New feature | Specify, clarify unresolved behavior, plan interfaces, order tasks and implement. Add a checklist or cross-artifact analysis for higher-risk work. |
+| Existing feature or bug | Locate the relevant spec and callers. Reproduce the problem, fix the owning module, then check its API and the integrated path. |
+| Performance | Agree on workload and budget, profile a baseline, compare the same workload after the change and rerun correctness checks. |
+| Design or agent-configuration review | Review module boundaries while planning. For changes to hooks or tool permissions, use the optional local AgentShield scanner on the project configuration. |
 
-> This is an OpenClaw agent skill, not a standalone CLI.
+The consumer project's `PRD.md` describes the user experience, `README.md` explains the architecture and how to run it, and `PROGRESS.md` records the verified state and next action for each active feature. On resumption, the coordinator reads these together with the actual diff and test results. Small changes stay in the main session. For larger work, choose advisors, implementers and reviewers according to the task and the models available on the current platform. The skill includes a Claude Code example.
 
-## License
+## Maintain the package
 
-MIT
+| Path | Responsibility |
+| --- | --- |
+| [SKILL.md](SKILL.md) | Routing, design, review, acceptance, delegation and recovery. |
+| [setup.sh](setup.sh) | Offline readiness check, core phase generation and opt-in third-party installation. |
+| [CodingGuidance/](CodingGuidance/) | Engineering standards, C++ conventions, patterns and lifecycle examples. |
+| `external-skills/` | Generated cache. The manifest lists installed skills. Downloaded skill directories include their source. |
+| [TODO.txt](TODO.txt) | Decisions and remaining acceptance work for this package. |
 
+The four [C++ reference files](CodingGuidance/CppEngineeringFrameworkReference/) extract the lifecycle code from the ROS 2 modules below. Business types, parameters and steps have generic names.
+
+| Reference | Source | What to reuse |
+| --- | --- | --- |
+| `AppContext.h` and `AppContext.cpp` | `src/AppContext.{h,cpp}` | Blocking run loop, stop during startup, shutdown watchdog, signals and ordered teardown. Substitute the application's modules for `ModuleA/B/C`. |
+| `CppModuleRunCaseExample.cpp` | `src/GateWay/GateWay.{h,cpp}` | Serialized run/stop, owner-supplied pools, weak callback capture and reverse-order cleanup after a partially completed start. |
+| `CppModuleInitCaseExample.cpp` | `src/RoverCtrl/mavsdk_bind/MAVSDKBind.{h,cpp}` | Atomic init/deInit transitions, discovery wait, state guard and destruction of detached handles outside the mutex. |
+
+To adopt a reference, provide the project's business hooks and logging or pool dependencies. The examples retain the original return codes, lock scopes and teardown order. In particular, callbacks supplied to `AppContext::setLoopCallback()` must return normally for `run()` to reach teardown.
+
+For setup changes, run `bash -n setup.sh`, check an empty disposable copy, install and recheck there, then exercise a failed refresh with a previous cache present. For the optional scanner, run `"$skill_dir/external-skills/agentshield-cli/node_modules/.bin/agentshield" scan --path <project-agent-config-dir>` against an explicitly selected local directory. [AgentShield CLI](https://github.com/affaan-m/agentshield)
+
+[MIT license](LICENSE)
