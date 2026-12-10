@@ -65,8 +65,7 @@ bash "$skill_dir/setup.sh" --check-only
 | 参考文件 | 实现来源 | 可复用部分 |
 | --- | --- | --- |
 | `AppContext.h`、`AppContext.cpp` | `src/AppContext.{h,cpp}` | 阻塞主循环、启动期间请求停止、看门狗、信号处理和有序停机。接入时把 `ModuleA/B/C` 换成实际模块。 |
-| `CppModuleRunCaseExample.cpp` | `src/GateWay/GateWay.{h,cpp}` | 串行启停、外部注入线程池、弱引用回调，以及启动到一半失败时逆序清理。 |
-| `CppModuleInitCaseExample.cpp` | `src/RoverCtrl/mavsdk_bind/MAVSDKBind.{h,cpp}` | 原子初始化状态、等待资源发现、退出时发布状态，以及在锁外销毁已摘下的资源。 |
+| [Module.h](CodingGuidance/CppEngineeringFrameworkReference/Module.h)、[Module.cpp](CodingGuidance/CppEngineeringFrameworkReference/Module.cpp) | `GateWay`、`SysCtrl`、`RoverCtrl` 共用的启停骨架，取自 `src/GateWay/GateWay.{h,cpp}` | `run()` 初始化资源、启动后台工作后返回。启动失败或调用 `stop()` 时按逆序清理，由调用方等待已提交的工作结束。 |
 
 接入项目时补齐业务函数、日志和线程池依赖。模板沿用原实现的返回码、锁范围和清理顺序。其中 `AppContext::setLoopCallback()` 接受的回调需要正常返回，`run()` 才能走到清理代码。
 

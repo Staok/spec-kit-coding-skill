@@ -65,8 +65,7 @@ The four [C++ reference files](CodingGuidance/CppEngineeringFrameworkReference/)
 | Reference | Source | What to reuse |
 | --- | --- | --- |
 | `AppContext.h` and `AppContext.cpp` | `src/AppContext.{h,cpp}` | Blocking run loop, stop during startup, shutdown watchdog, signals and ordered teardown. Substitute the application's modules for `ModuleA/B/C`. |
-| `CppModuleRunCaseExample.cpp` | `src/GateWay/GateWay.{h,cpp}` | Serialized run/stop, owner-supplied pools, weak callback capture and reverse-order cleanup after a partially completed start. |
-| `CppModuleInitCaseExample.cpp` | `src/RoverCtrl/mavsdk_bind/MAVSDKBind.{h,cpp}` | Atomic init/deInit transitions, discovery wait, state guard and destruction of detached handles outside the mutex. |
+| [Module.h](CodingGuidance/CppEngineeringFrameworkReference/Module.h) and [Module.cpp](CodingGuidance/CppEngineeringFrameworkReference/Module.cpp) | Common lifecycle of `GateWay`, `SysCtrl` and `RoverCtrl`, extracted from `src/GateWay/GateWay.{h,cpp}` | `run()` initializes resources, starts background work and returns. Startup failure and `stop()` unwind in reverse order. The owner drains the supplied pools. |
 
 To adopt a reference, provide the project's business hooks and logging or pool dependencies. The examples retain the original return codes, lock scopes and teardown order. In particular, callbacks supplied to `AppContext::setLoopCallback()` must return normally for `run()` to reach teardown.
 

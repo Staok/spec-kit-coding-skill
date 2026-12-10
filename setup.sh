@@ -77,7 +77,7 @@ check_extras() {
 check_guidance() {
     local file status=0
     for file in TopLevelCodingGuidance.md CppCodingStyle.md DesignPattern/DesignPattern.md \
-        CppEngineeringFrameworkReference/{AppContext.h,AppContext.cpp,CppModuleInitCaseExample.cpp,CppModuleRunCaseExample.cpp}; do
+        CppEngineeringFrameworkReference/{AppContext.h,AppContext.cpp,Module.h,Module.cpp}; do
         [[ -s $root/CodingGuidance/$file ]] || { missing "CodingGuidance/$file"; status=1; }
     done
     return "$status"
