@@ -1,7 +1,6 @@
-/** @file Module.h
- *  @brief Business module lifecycle and worker pool interface.
- */
 #pragma once
+
+#include "Worker.h"
 
 #include <atomic>
 #include <cstdint>
@@ -10,139 +9,60 @@
 #include <mutex>
 #include <string>
 
-class ThreadPoolEnh;
+enum class ModuleState { Stopped, Starting, Started, Stopping };
 
 /**
- * @brief Lifecycle state observed by callbacks and public APIs.
+ * @brief Restartable service. One owner supplies workers and calls run/stop.
+ * @note Worker callbacks request shutdown from the owner. They never join a pool.
  */
-enum class ModuleState : int {
-    Stopped,    ///< Not running (initial state)
-    Starting,   ///< Starting (prevents concurrent re-entry)
-    Started,    ///< Running and ready to work
-    Stopping    ///< Stopping (prevents concurrent re-entry)
-};
-
-/**
- * @brief Nonblocking module with owner-supplied pools and paired startup and cleanup steps.
- *  run() initializes resources and starts background work before returning.
- *  run() and stop() hold the same mutex through their lifecycle transitions.
- *  The module's own init helpers come in pairs (initX()/deinitX(),
- *    runY()/unRunY()). A helper need not unwind itself when it fails: its
- *    partner tolerates a half-done or never-run start. run() undoes a failed
- *    start itself (the failed step's partner, then the earlier ones in reverse
- *    order), and stop() calls every partner in reverse order.
- */
-class Module
-  : public std::enable_shared_from_this<Module> {
+class Module final {
 public:
+    using Task = Worker::Task;
+    using Submit = std::function<int32_t(Task)>;
 
-    Module();
+    struct Hooks {
+        // The source keeps this run's Submit callback. Return zero on success.
+        std::function<int32_t(Submit)> start;
+        Task stop;  // cancel producers, including after a partial start
+        Task close; // release resources after workers drain
+        Task fault; // nonblocking notification, e.g. AppContext::requestStop
+        std::function<bool()> ready; // checked on the worker before executing
+    };
+
+    Module() = default;
     ~Module();
-
-    // Deleted copy/move constructors and assignment operators
     Module(const Module&) = delete;
     Module& operator=(const Module&) = delete;
-    Module(Module&&) = delete;
-    Module& operator=(Module&&) = delete;
-
-    /**
-     * @brief Get the singleton instance
-     * @return std::shared_ptr<Module> Shared pointer to the singleton instance
-     */
     static std::shared_ptr<Module> getInstPtr();
 
-    /**
-     * @brief Set parameters for Module
-     * Must set before run, and cannot set when running, if want to change, just stop it first then set, then run it again.
-     * @param endpointName Nonempty input endpoint name.
-     * @param servicePort Service port in the range 1 to 65535.
-     * @return int32_t Return code (0 for success, neg for failed)
-     */
-    int32_t setParas(
-        const std::string& endpointName,
-        const int servicePort
-    );
+    /// Configure the example endpoint. Replace these values with your own options.
+    int32_t setParas(const std::string& endpointName, int servicePort);
+    int32_t setHooks(Hooks hooks);
 
-    /**
-     * @brief Set the external ThreadPoolEnh{1} (one thread ThreadPoolEnh) instances to use.
-     * @param workPool Worker for incoming work.
-     * @param dispatchPool Worker for dispatch.
-     * @param inputPool Worker for input.
-     * @return int32_t 0 on success, negative on error
-     * @note Only settable while stopped: the module then reads its copies
-     *  without a lock, as they change only here and in clearThreadPoolInst().
-     */
-    int32_t setThreadPoolInst(
-        std::shared_ptr<ThreadPoolEnh> workPool,
-        std::shared_ptr<ThreadPoolEnh> dispatchPool,
-        std::shared_ptr<ThreadPoolEnh> inputPool
-    );
-
-    /**
-     * @brief Drop this module's copies of the thread pools (never destroys
-     *  them: the owner holds its own references and shuts them down).
-     * @return int32_t 0 on success, -ENOENT while running.
-     * @note Call after stop() AND after the owner shut the pools down (every
-     *  worker joined), and only while no other thread can be inside a public
-     *  API: those read these members without a lock once past their
-     *  getIsRunning() test. A later run() needs a new setThreadPoolInst().
-     */
+    /// Workers are owned by AppContext. Optional upstream stages must be distinct.
+    int32_t setThreadPoolInst(std::shared_ptr<Worker> work,
+                              std::shared_ptr<Worker> dispatch = {},
+                              std::shared_ptr<Worker> input = {});
     int32_t clearThreadPoolInst();
 
-    /**
-     * @brief Initialize the module and start its background work.
-     * @note Startup runs on the caller. Ongoing work runs on the supplied workers.
-     * @return int32_t 0 on success, negative on error
-     * @note Safe in any order against stop() from any thread (same lock);
-     *  calling it while already running is a no-op returning 0.
-     * @note A failed run() unwinds itself back to stopped, so just retry it.
-     */
+    /// Return after setup. On failure, cancel and close acquired resources.
     int32_t run();
+    bool getIsRunning() const noexcept;
+    /// Called by a management thread. Zero indicates completed cleanup.
+    int32_t stop();
 
-    /**
-     * @brief Check if the Module is running
-     * @return true if running, false otherwise
-     */
-    bool getIsRunning() const;
-
-    /**
-     * @brief Stop accepting work and clean up in reverse startup order.
-     * @note The owner drains the worker pools after stop() returns.
-     */
-    void stop();
+    /// Return a callback bound to the current run. It expires at stop().
+    Submit sender() const;
 
 private:
+    struct Session;
+    int32_t teardown();
 
-    std::atomic<ModuleState> mRunState{ModuleState::Stopped};
-
-    // Mutex for protecting vals of this class private members
-    // for convenience, use a recursive mutex to avoid deadlock when a function calls another function that also locks the mutex
-    std::recursive_mutex mMutex;
-
-    /// Input may arrive during startup, before ordinary work is admitted.
-    bool canAcceptInput() const;
-
-    struct Event;
-    void setEventCallback(std::function<void(const Event&)> callback);
-    void dispatchEvent(const Event& event);
-    int32_t publishEvent(const Event& event);
-
-    int startInput();
-    int startPeriodicWork();
-    /// Install the subscription after input and periodic work are ready.
-    void startSubscription();
-
-    void stopSubscription();
-    void stopPeriodicWork();
-    void stopInput();
-    /// Release any sessions that survived a partially completed input step.
-    void clearInputSessions();
-
-    // Handed in by the owner, one set per run(); see setThreadPoolInst() for
-    // why lock-free reads are valid. A callback outside the joined workers keeps its own copy.
-    std::shared_ptr<ThreadPoolEnh> mWorkPool = nullptr;
-    std::shared_ptr<ThreadPoolEnh> mDispatchPool = nullptr;
-    std::shared_ptr<ThreadPoolEnh> mInputPool = nullptr;
-    std::string mEndpointName;
-    int mServicePort{-1};
+    mutable std::mutex mLifecycle;
+    std::atomic<ModuleState> mState{ModuleState::Stopped};
+    std::shared_ptr<Session> mSession;
+    std::shared_ptr<Worker> mWork, mDispatch, mInput;
+    std::string mEndpoint;
+    int mPort{0};
+    Hooks mHooks;
 };

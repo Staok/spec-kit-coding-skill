@@ -1,30 +1,27 @@
-# 模板依赖
+# C++17 生命周期参考
 
 [English](README.md)
 
-`ThreadPoolEnh` 和 `ToolBox/Log.h` 是未开源的内部组件。接入模板时可以换成项目已有的线程池和日志库。
+本目录可以独立构建。需要 C++17、CMake 和系统线程库。示例没有设备依赖，不会打开串口或网络监听。
 
-线程池可选用 [progschj/ThreadPool](https://github.com/progschj/ThreadPool)。用 `ThreadPool(1)` 创建单工作线程池，用 `enqueue()` 提交任务。`setName()` 可省略。若保留模板的启停接口，可用一层薄封装独占底层池。`isStopped()` 查询停用状态，`shutdown()` 停止接收任务，再由管理线程在锁外销毁底层池。底层池的析构函数会等待已提交的任务执行完并回收线程。
-
-日志可以直接用标准库。将下面的内容保存为 `ToolBox/Log.h`，即可覆盖模板用到的四个宏。
-
-```cpp
-#pragma once
-
-#include <cstdarg>
-#include <cstdio>
-
-inline void logLine(std::FILE* out, const char* format, ...)
-{
-    std::va_list args;
-    va_start(args, format);
-    std::vfprintf(out, format, args);
-    va_end(args);
-    std::fputc('\n', out);
-}
-
-#define DEBUG_LOGI_SYS(...) logLine(stdout, __VA_ARGS__)
-#define DEBUG_LOGW(...)     logLine(stderr, __VA_ARGS__)
-#define DEBUG_LOGE(...)     logLine(stderr, __VA_ARGS__)
-#define DEBUG_LOGE_SYS(...) logLine(stderr, __VA_ARGS__)
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
 ```
+
+## 接入顺序
+
+1. 在 `main` 里调用 `AppContext::inst().setArgcArgv(argc, argv)`，检查结果后调用 `run()`。参数由应用复制。只在停止状态修改配置。主循环回调应尽快返回。
+2. 在 `AppContext::init()` 按设备、控制、网关的依赖顺序配置模块。每次成功交接线程池后才记录所有权。启动失败只回收本轮已接管的资源。
+3. 把实际资源绑定到 `Module::Hooks`。在 `start` 注册本轮收到的 `Submit` 回调。在 `stop` 取消订阅和生产任务。在 `close` 释放资源。启动到一半也要能逆序撤销。钩子不可递归调用本模块的启停方法。
+4. 外部事件使用注册时取得的 `Submit`。返回 0 代表成功入队，执行前还会检查本轮会话和 `ready`。不要在旧事件到达时重新调用 `sender()` 获取新会话。调用方处理 `-EAGAIN` 和 `-ECANCELED`，重要操作用实际完成回调确认。
+5. 由管理线程执行同步 `stop()`。工作线程和主循环内使用 `requestStop()`，避免等待自己的退出。后台故障通过 `fault` 通知所属应用。就绪判断和故障通知应快速返回且不抛异常。
+6. 先关网关并等候在途命令。设备的安全收尾在停止控制与设备模块之前执行。停止生产者、排空线程池、释放资源、回收线程，最后清除借用的池。多级池按 input、dispatch、work 的生产方向排空。对 libuv 需要在所属循环线程驱动关闭回调完成，不能只看监听标志。
+
+## 运行边界
+
+- 应用按轮次等待停止。主循环或工作线程调用应用的 `stop()` 只发请求，返回 `-EINPROGRESS`。外部调用超时返回 `-ETIMEDOUT`。只有管理线程可以执行模块启停、销毁模块和线程池。
+- 应用运行期间临时接管停止信号，结束前恢复。致命信号交给原处理方式。看门狗从第一次停止请求起计 60 秒，超时用退出码 124 结束进程。部署时按外部依赖最长退出时间调整。进程级信号需要唯一管理者。
+- `Worker.h` 是演示用的单线程 FIFO 实现。已有线程池可用适配器替换。保留队列拒绝反馈、工作线程识别、已接收任务排空和等待线程退出的语义。外部 SDK 的回调与在途请求要在适配器中单独注销并等待。
+- `lifecycle_test.cpp` 覆盖部分启动失败、异常清理、队列中止、跨轮回调、重复启停、自停、主循环异常、信号恢复与外部等待。接入实际业务后还需补测设备失败和断线。

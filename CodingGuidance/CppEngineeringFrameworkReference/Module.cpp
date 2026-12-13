@@ -1,275 +1,167 @@
-/** @file Module.cpp
- *  @brief Module startup, rollback on failure and shutdown.
- *  @note Supply the project-specific input, periodic work and event operations when adapting it.
- */
 #include "Module.h"
 
 #include <cerrno>
-#include <exception>
+#include <utility>
 
-#include "ToolBox/Log.h"
-#include "ToolBox/ThreadPool/ThreadPoolEnh.h"
+struct Module::Session {
+    std::atomic<bool> open{false};
+    std::shared_ptr<Worker> work;
+    Task fault;
+    std::function<bool()> ready;
 
-static void quietly(const char* what, const std::function<void()>& fn)
-{
-    try {
-        fn();
-    } catch (const std::exception& e) {
-        DEBUG_LOGE_SYS("%s failed: %s", what, e.what());
-    } catch (...) {
-        DEBUG_LOGE_SYS("%s failed", what);
+    static Submit bind(const std::shared_ptr<Session>& session)
+    {
+        return [weak = std::weak_ptr<Session>(session)](Task task) -> int32_t {
+            auto run = weak.lock();
+            if (!task) return -EINVAL;
+            if (!run || !run->open) return -ECANCELED;
+            if (run->ready && !run->ready()) return -EAGAIN;
+            const bool accepted = run->work->post([weak, task = std::move(task)] {
+                auto current = weak.lock();
+                if (!current || !current->open) return;
+                try {
+                    if (!current->ready || current->ready()) task();
+                } catch (...) {
+                    current->open = false;
+                    if (current->fault) {
+                        try { current->fault(); } catch (...) { /* keep the worker joinable */ }
+                    }
+                }
+            });
+            return accepted ? 0 : -EAGAIN;
+        };
     }
-}
+};
 
-Module::Module()
-  : mRunState(ModuleState::Stopped)
+bool Module::getIsRunning() const noexcept
 {
-    DEBUG_LOGI_SYS("Module constructor");
-    DEBUG_LOGI_SYS("Module constructor finished");
+    auto session = std::atomic_load(&mSession);
+    return mState == ModuleState::Started && session && session->open;
 }
 
 Module::~Module()
 {
-    DEBUG_LOGI_SYS("Module destructor");
-    // A destructor is noexcept, so anything stop() lets out would be an
-    // immediate std::terminate rather than a shutdown.
-    try {
-        stop();
-    } catch (const std::exception& e) {
-        DEBUG_LOGE_SYS("Module stop() threw during destruction: %s", e.what());
-    } catch (...) {
-        DEBUG_LOGE_SYS("Module stop() threw during destruction");
-    }
-    DEBUG_LOGI_SYS("Module destructor finished");
+    stop();
 }
 
-std::shared_ptr<Module> Module::getInstPtr() {
-    // Never destroyed: the singletons call into each other while shutting
-    // down, and static destruction order would let one touch a destroyed peer.
-    // Shutdown is driven from outside; process exit reclaims this.
-    static std::shared_ptr<Module>* instance = new std::shared_ptr<Module>(std::make_shared<Module>());
-    return *instance;
-}
-
-int32_t Module::setParas(
-    const std::string& endpointName,
-    const int servicePort
-)
+std::shared_ptr<Module> Module::getInstPtr()
 {
-    if(endpointName.empty()) {
-        DEBUG_LOGE("Invalid endpoint name");
-        return -ENOENT;
-    }
-    if(servicePort <= 0 || servicePort > 65535) {
-        DEBUG_LOGE("Invalid service port: %d", servicePort);
-        return -ENOENT;
-    }
+    static auto instance = std::make_shared<Module>();
+    return instance;
+}
 
-    // take the lifecycle lock before testing the state, otherwise a run()
-    // starting right after the test would pick up half-swapped parameters
-    std::lock_guard<std::recursive_mutex> lock(mMutex);
-
-    if(mRunState.load() != ModuleState::Stopped) {
-        DEBUG_LOGE("Module is not stopped, cannot set parameters");
-        return -ENOENT;
-    }
-
-    mEndpointName = endpointName;
-    mServicePort = servicePort;
-
+int32_t Module::setParas(const std::string& endpointName, int servicePort)
+{
+    if (endpointName.empty() || servicePort <= 0 || servicePort > 65535) return -EINVAL;
+    if (mState != ModuleState::Stopped) return -EBUSY;
+    std::lock_guard<std::mutex> lock(mLifecycle);
+    if (mState != ModuleState::Stopped) return -EBUSY;
+    mEndpoint = endpointName;
+    mPort = servicePort;
     return 0;
 }
 
-int32_t Module::setThreadPoolInst(
-    std::shared_ptr<ThreadPoolEnh> workPool,
-    std::shared_ptr<ThreadPoolEnh> dispatchPool,
-    std::shared_ptr<ThreadPoolEnh> inputPool
-)
+int32_t Module::setHooks(Hooks hooks)
 {
-    if(!workPool || !dispatchPool || !inputPool) {
-        DEBUG_LOGE("Invalid thread pool instance");
-        return -ENOENT;
-    }
-    // A stopped pool refuses every submission, and run() would only find out
-    // at its first blocking call: refuse it where the owner can act on it
-    if(   workPool->isStopped()
-       || dispatchPool->isStopped()
-       || inputPool->isStopped()) {
-        DEBUG_LOGE("a stopped thread pool cannot be handed over");
-        return -EINVAL;
-    }
+    if (mState != ModuleState::Stopped) return -EBUSY;
+    std::lock_guard<std::mutex> lock(mLifecycle);
+    if (mState != ModuleState::Stopped) return -EBUSY;
+    std::swap(mHooks, hooks);
+    return 0;
+}
 
-    // the lock comes before the state test
-    std::lock_guard<std::recursive_mutex> lock(mMutex);
-
-    if(mRunState.load() != ModuleState::Stopped) {
-        DEBUG_LOGE("Module is not stopped, cannot change the thread pools");
-        return -ENOENT;
-    }
-
-    mWorkPool = workPool;
-    mDispatchPool = dispatchPool;
-    mInputPool = inputPool;
+int32_t Module::setThreadPoolInst(std::shared_ptr<Worker> work,
+                                   std::shared_ptr<Worker> dispatch,
+                                   std::shared_ptr<Worker> input)
+{
+    if (!work || work->isStopped() || (dispatch && dispatch->isStopped())
+            || (input && input->isStopped()) || work == input || work == dispatch
+            || (input && input == dispatch)) return -EINVAL;
+    if (mState != ModuleState::Stopped) return -EBUSY;
+    std::lock_guard<std::mutex> lock(mLifecycle);
+    if (mState != ModuleState::Stopped) return -EBUSY;
+    mWork.swap(work);
+    mDispatch.swap(dispatch);
+    mInput.swap(input);
     return 0;
 }
 
 int32_t Module::clearThreadPoolInst()
 {
-    std::lock_guard<std::recursive_mutex> lock(mMutex);
-
-    if(mRunState.load() != ModuleState::Stopped) {
-        DEBUG_LOGE("Module is not stopped, cannot clear the thread pools");
-        return -ENOENT;
-    }
-
-    mWorkPool    = nullptr;
-    mDispatchPool = nullptr;
-    mInputPool      = nullptr;
+    if (mState != ModuleState::Stopped) return -EBUSY;
+    std::lock_guard<std::mutex> lock(mLifecycle);
+    if (mState != ModuleState::Stopped) return -EBUSY;
+    if ((mWork && !mWork->isStopped()) || (mDispatch && !mDispatch->isStopped())
+            || (mInput && !mInput->isStopped())) return -EBUSY;
+    mInput.reset();
+    mDispatch.reset();
+    mWork.reset();
     return 0;
 }
 
 int32_t Module::run()
 {
-    // run() and stop() hold mMutex end to end, so any mix of them from any
-    // thread queues instead of racing; mRunState only publishes the phase.
-    std::lock_guard<std::recursive_mutex> lock(mMutex);
-
-    if (mRunState.load() == ModuleState::Started) {
-        DEBUG_LOGW("already running, skipping run");
-        return 0; // idempotent
+    if (Worker::onWorkerThread()) return -EDEADLK;
+    std::lock_guard<std::mutex> lock(mLifecycle);
+    if (mState == ModuleState::Started) return getIsRunning() ? 0 : -EIO;
+    if (mEndpoint.empty() || !mWork || mWork->isStopped()
+            || (mInput && mInput->isStopped()) || (mDispatch && mDispatch->isStopped())) {
+        return -EINVAL;
     }
-    // Starting/Stopping can never be seen here: they only exist while some
-    // thread is inside run()/stop() holding mMutex, and we hold it now.
-
-    // Checked (not assert()ed) because asserts compile away under NDEBUG.
-    if (!mWorkPool || !mDispatchPool || !mInputPool) {
-        DEBUG_LOGE_SYS("thread pools not set, call setThreadPoolInst() before run()");
-        return -ENOENT;
-    }
-    if (mEndpointName.empty() || mServicePort <= 0) {
-        DEBUG_LOGE_SYS("paras not set, call setParas() before run()");
-        return -ENOENT;
-    }
-
-    mRunState.store(ModuleState::Starting);
-
-    DEBUG_LOGI_SYS("begin init and run...");
-
-    // Failure ladder: each label undoes the steps above it, so run() can just
-    // be retried. The catch turns a refused pool call (THREAD_POOL_EXEC_GET
-    // throws) into the same unwind instead of terminating the node.
-    int ret = -1;
+    mState = ModuleState::Starting;
+    int32_t rc = -EIO;
     try {
-        if ((ret = startInput()) != 0) {
-            goto Exit_Input;
+        auto run = std::make_shared<Session>();
+        run->work = mWork;
+        run->fault = mHooks.fault;
+        run->ready = mHooks.ready;
+        std::atomic_store(&mSession, run);
+        rc = mHooks.start ? mHooks.start(Session::bind(run)) : 0;
+        if (rc == 0) {
+            mState = ModuleState::Started;
+            run->open = true;
+            return 0;
         }
-        if ((ret = startPeriodicWork()) != 0) {
-            goto Exit_Periodic;
-        }
-        startSubscription();
-    } catch (const std::exception& e) {
-        DEBUG_LOGE_SYS("run failed: %s", e.what());
-        ret = -EIO;
-        goto Exit_Subscription;
     } catch (...) {
-        DEBUG_LOGE_SYS("run failed");
-        ret = -EIO;
-        goto Exit_Subscription;
+        rc = -EIO;
     }
-
-    mRunState.store(ModuleState::Started);
-
-    // all init done
-    DEBUG_LOGI_SYS("init and run done");
-
-    return 0;
-
-Exit_Subscription:
-    quietly("stopSubscription()", [this]{ stopSubscription(); });
-Exit_Periodic:
-    quietly("stopPeriodicWork()", [this]{ stopPeriodicWork(); });
-Exit_Input:
-    quietly("stopInput()", [this]{ stopInput(); });
-    // unconditional: a throw above skips the tail clear in
-    // stopInput(), and a Starting-time client must not outlive run()
-    clearInputSessions();
-    mRunState.store(ModuleState::Stopped);
-    return ret;
+    teardown();
+    return rc < 0 ? rc : -EIO;
 }
 
-bool Module::getIsRunning() const
+Module::Submit Module::sender() const
 {
-    return (mRunState.load() == ModuleState::Started);
+    return Session::bind(std::atomic_load(&mSession));
 }
 
-/// The input source can deliver its first event while run() still holds the lifecycle lock.
-bool Module::canAcceptInput() const
+int32_t Module::stop()
 {
-    const auto state = mRunState.load();
-    return (state == ModuleState::Started) || (state == ModuleState::Starting);
+    if (Worker::onWorkerThread()) return -EDEADLK;
+    std::lock_guard<std::mutex> lock(mLifecycle);
+    if (mState == ModuleState::Stopped) return 0;
+    return teardown();
 }
 
-void Module::stop()
+int32_t Module::teardown()
 {
-    // Same lock as run(), so a racing start-up finishes first and is then torn
-    // down. stop() only returns once the module really is stopped.
-    std::lock_guard<std::recursive_mutex> lock(mMutex);
-
-    if (mRunState.load() != ModuleState::Started) {
-        // already stopped, or a failed run() already unwound itself
-        return;
-    }
-
-    // publish it before tearing anything down: every input / timer callback
-    // bails out on getIsRunning() == false, so this stops new work from starting
-    mRunState.store(ModuleState::Stopping);
-
-    DEBUG_LOGI_SYS("begin stop and deinit...");
-
-    // best effort, step by step: continue releasing resources after a failed step
-    quietly("stopSubscription()", [this]{ stopSubscription(); });
-    quietly("stopPeriodicWork()", [this]{ stopPeriodicWork(); });
-    quietly("stopInput()", [this]{ stopInput(); });
-
-    // unconditional: a throw above skips the tail clear in
-    // stopInput(), and no input session may survive stop()
-    clearInputSessions();
-
-    // NOT reset here: in-flight callbacks dereference the pool ptrs without
-    // mMutex (see the member comments in the header)
-
-    mRunState.store(ModuleState::Stopped);
-
-    DEBUG_LOGI_SYS("stop and deinit finished");
-}
-
-int32_t Module::publishEvent(const Event& event)
-{
-    if(!getIsRunning()) {
-        DEBUG_LOGE("Module not running");
-        return -ENOENT;
-    }
-    dispatchEvent(event);
-    return 0;
-}
-
-void Module::startSubscription()
-{
-    std::weak_ptr<Module> selfWeakPtr = shared_from_this();
-    setEventCallback(
-        [selfWeakPtr](const Event& event) {
-            auto self = selfWeakPtr.lock();
-            if(!self) {
-                return;
-            }
-            (void)self->publishEvent(event);
+    mState = ModuleState::Stopping;
+    int32_t rc = 0;
+    if (auto run = std::atomic_exchange(&mSession, std::shared_ptr<Session>{})) {
+        run->open = false;
+        try {
+            if (mHooks.stop) mHooks.stop();
+        } catch (...) {
+            rc = -EIO;
         }
-    );
-}
-
-void Module::stopSubscription()
-{
-    // An event copied out just before this may still arrive; publishEvent()
-    // then refuses it on the Stopping state.
-    setEventCallback(nullptr);
+        if (mInput) mInput->drain();
+        if (mDispatch) mDispatch->drain();
+        mWork->drain();
+        try {
+            if (mHooks.close) mHooks.close();
+        } catch (...) {
+            rc = -EIO;
+        }
+    }
+    mState = ModuleState::Stopped;
+    return rc;
 }
